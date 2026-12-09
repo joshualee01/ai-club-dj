@@ -26,13 +26,15 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--fake", action="store_true", help="스피커 없이 테스트")
 ap.add_argument("--device", default=None)
 ap.add_argument("--port", type=int, default=8000)
+ap.add_argument("--playlist", default=str(ROOT / "playlists" / "kr_club.txt"),
+                help="신청곡 없을 때 틀 플리 (한 줄=검색어), 빈 값이면 받아둔 곡 전체")
 args, _ = ap.parse_known_args()
 
 if args.fake:
-    eng = engine.Engine(lambda tape: engine.FakeOut(tape))
+    eng = engine.Engine(lambda tape: engine.FakeOut(tape), playlist=args.playlist or None)
 else:
     dev = int(args.device) if args.device and args.device.isdigit() else args.device
-    eng = engine.Engine(lambda tape: engine.SoundOut(tape, device=dev))
+    eng = engine.Engine(lambda tape: engine.SoundOut(tape, device=dev), playlist=args.playlist or None)
 
 app = FastAPI()
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")

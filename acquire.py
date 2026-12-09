@@ -14,7 +14,7 @@ CACHE = ROOT / "cache"
 CACHE.mkdir(exist_ok=True)
 
 # 원곡이 아닌 버전 걸러내기
-BAD = re.compile(r"lyric|live|remix|sped|slowed|reverb|nightcore|8d|cover|karaoke|instrumental|"
+BAD = re.compile(r"lyric|live|dance practice|choreograph|안무|릴레이|relay dance|kbs|mbc|sbs|mnet|jtbc|sketchbook|스케치북|더 시즌즈|방송|inkigayo|인기가요|music bank|뮤직뱅크|countdown|엠카|stage|무대|\| [a-z]+ tv|remix|sped|slowed|reverb|nightcore|8d|cover|karaoke|instrumental|"
                  r"visuali[sz]er|music video|official video|\bmv\b|extended|loop|hour|mashup|bass boost|"
                  r"reaction|reacts|tutorial|#|가사|라이브|커버|1시간|축제|온스테이지|stadium|festival|perform|"
                  r"concert|tour|grammy|super ?bowl|half ?time|\b4k\b|\bhd\b|@|\bx\b|^\d{6}|sub\b|자막|和訳|\d+ ?hz|\bep\.|show me the money|쇼미|페스티벌|공연|직캠|fancam|\d{4}\.\d{2}\.\d{2}|subtitulado|çeviri|ceviri|traduc|legendad|letra|перевод|中字|中文|español|türkçe|arabic|مترجم|lời việt|vietsub|español", re.I)

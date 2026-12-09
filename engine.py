@@ -125,8 +125,24 @@ def is_ready(tid: str) -> bool:
 
 
 # ---------------- 엔진 ----------------
+STRETCH_CACHE_MAX = 3 * 1024 ** 3   # 템포 늘린 오디오 캐시 상한 (넘으면 오래된 것부터 삭제)
+
+
+def prune_stretch_cache():
+    files = sorted(CACHE.glob("*/stretch/*.npy"), key=lambda p: p.stat().st_mtime)
+    total = sum(p.stat().st_size for p in files)
+    for p in files:
+        if total <= STRETCH_CACHE_MAX:
+            break
+        total -= p.stat().st_size
+        p.unlink(missing_ok=True)
+
+
 class Engine:
-    def __init__(self, out_factory):
+    def __init__(self, out_factory, playlist: str | None = None):
+        self.playlist_path = Path(playlist) if playlist else None
+        self.playlist_ids: list[str] = []   # 플리 곡 id (준비 안 된 것 포함)
+        self.gpu_lock = threading.Lock()     # 신청곡 분석과 플리 미리받기가 GPU 동시 사용 X
         self.tape = Tape()
         self.out = out_factory(self.tape)
         self.lock = threading.RLock()
@@ -143,6 +159,8 @@ class Engine:
         self._vis_cache: dict = {}
         threading.Thread(target=self._worker, daemon=True).start()
         threading.Thread(target=self._loop, daemon=True).start()
+        if self.playlist_path:
+            threading.Thread(target=self._prefetch, daemon=True).start()
 
     # ---- 신청 ----
     def request(self, meta: dict, name: str, ip: str = "") -> Request:
@@ -172,14 +190,55 @@ class Engine:
                 continue
             r = self.work_q.popleft()
             try:
-                r.status = "fetching"
-                wav = acquire.fetch(r.meta)
-                r.status = "analyzing"
-                analyze.analyze(wav)
-                r.status = "ready"
+                with self.gpu_lock:
+                    r.status = "fetching"
+                    wav = acquire.fetch(r.meta)
+                    r.status = "analyzing"
+                    analyze.analyze(wav)
+                    r.status = "ready"
             except Exception as e:
                 r.status, r.error = "failed", str(e)[:200]
                 traceback.print_exc()
+
+    # ---- 플리 미리받기 (신청곡이 항상 우선) ----
+    def _requests_busy(self) -> bool:
+        with self.lock:
+            return bool(self.work_q) or any(r.status in ("fetching", "analyzing") for r in self.requests)
+
+    def _prefetch(self):
+        lines = [l.strip() for l in self.playlist_path.read_text(encoding="utf-8").splitlines()]
+        queries = [l for l in lines if l and not l.startswith("#")]
+        resolved_p = self.playlist_path.with_suffix(".resolved.json")
+        resolved = json.loads(resolved_p.read_text()) if resolved_p.exists() else {}
+        for q in queries:
+            if q in resolved:
+                self.playlist_ids.append(resolved[q]["id"])
+        todo = [q for q in queries if q not in resolved or not is_ready(resolved[q]["id"])]
+        prune_stretch_cache()
+        print(f"[플리] {self.playlist_path.name}: {len(queries)}곡 중 {len(queries) - len(todo)}곡 준비됨, {len(todo)}곡 받는 중")
+        for q in todo:
+            try:
+                while self._requests_busy():
+                    time.sleep(1)
+                meta = resolved.get(q)
+                if meta is None:
+                    want = acquire._tokens(q.split(" - ", 1)[-1].split(" feat")[0])  # 곡 제목 단어 전부 들어간 결과만
+                    hits = [h for h in acquire.search(q, 8) if h["duration"] <= 8 * 60
+                            and want <= acquire._tokens(h["artist"] + " " + h["title"])]
+                    if not hits:
+                        print(f"[플리] 못 찾음: {q}")
+                        continue
+                    meta = hits[0]
+                    resolved[q] = meta
+                    resolved_p.write_text(json.dumps(resolved, ensure_ascii=False, indent=1))
+                    self.playlist_ids.append(meta["id"])
+                with self.gpu_lock:
+                    analyze.analyze(acquire.fetch(meta))
+                print(f"[플리] 준비: {meta['artist']} - {meta['title']}")
+                prune_stretch_cache()
+            except Exception:
+                traceback.print_exc()
+        print("[플리] 전부 준비 완료")
 
     # ---- 스케줄러 ----
     def _cost(self, prev: Track | None, eff: float | None, cand_id: str) -> float:
@@ -219,12 +278,14 @@ class Engine:
             busy = any(r.status in ("queued", "fetching", "analyzing") for r in self.requests)
         if busy and self.cur is not None and self._can_extend():
             return None  # 곧 준비될 신청곡 기다리며 현재 곡 연장
-        # 오토파일럿: 받아둔 곡 중 가장 잘 어울리는 곡
+        # 오토파일럿: 플리(있으면) 중 지금 곡과 가장 잘 어울리는 곡
         recent = set(self.history[-RECENT_NO_REPEAT:])
-        lib = [d.name for d in CACHE.iterdir() if is_ready(d.name) and d.name not in recent]
+        pool = [i for i in dict.fromkeys(self.playlist_ids) if is_ready(i)]
+        if len(pool) < 3:  # 플리가 아직 거의 안 받아졌으면 받아둔 곡 전체
+            pool = [d.name for d in CACHE.iterdir() if is_ready(d.name)]
+        lib = [i for i in pool if i not in recent]
         if not lib:
-            lib = [d.name for d in CACHE.iterdir() if is_ready(d.name)
-                   and (self.cur is None or d.name != self.cur.id)]
+            lib = [i for i in pool if self.cur is None or i != self.cur.id]
         if not lib:
             return None
         rng = np.random.default_rng()

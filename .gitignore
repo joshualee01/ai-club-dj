@@ -4,3 +4,4 @@ cache/
 out/
 static/logo.png
 *.log
+playlists/*.resolved.json

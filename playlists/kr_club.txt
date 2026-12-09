@@ -1,0 +1,64 @@
+# 국내 힙합클럽 플리 — 신청곡 없을 때 AI DJ가 여기서 골라 틂 (한 줄 = 검색어 "아티스트 - 제목")
+# '#'으로 시작하는 줄은 무시. 줄 추가/삭제하면 서버 재시작 때 반영.
+
+# --- US 힙합/트랩 클럽 스테디 ---
+Travis Scott - FE!N
+Travis Scott - SICKO MODE
+Travis Scott - goosebumps
+Travis Scott - HIGHEST IN THE ROOM
+Kendrick Lamar - Not Like Us
+Kendrick Lamar - HUMBLE.
+Kendrick Lamar - squabble up
+Kendrick Lamar - tv off
+Kendrick Lamar - DNA.
+Future, Metro Boomin - Like That
+Future - Mask Off
+Metro Boomin, Future - Superhero
+Playboi Carti - Sky
+Playboi Carti - Magnolia
+Playboi Carti - EVIL J0RDAN
+Drake - Nonstop
+Drake - NOKIA
+Drake - Jimmy Cooks
+21 Savage - redrum
+21 Savage - a lot
+Lil Uzi Vert - XO Tour Llif3
+Lil Uzi Vert - Just Wanna Rock
+Don Toliver - No Idea
+Gunna - fukumean
+Pop Smoke - Dior
+Pop Smoke - Welcome To The Party
+Central Cee - Sprinter
+Central Cee - Doja
+Lil Baby - Drip Too Hard
+Post Malone - rockstar
+Ye, Ty Dolla Sign - CARNIVAL
+Yeat - Get Busy
+Ken Carson - ss
+Lil Yachty - Poland
+BigXthaPlug - Mmhmm
+GloRilla - TGIF
+Doechii - DENIAL IS A RIVER
+Cardi B - Bodak Yellow
+50 Cent - In Da Club
+A$AP Ferg - Plain Jane
+Sexyy Red - SkeeYee
+
+# --- 국내 힙합/클럽 ---
+Beenzino - Aqua Man
+CHANGMO - METEOR
+CHANGMO - Maestro
+Sik-K - LOV3
+ZICO - SPOT! feat. JENNIE
+ZICO - 새삥 Prod. ZICO
+Jay Park - Mommae
+Dynamic Duo - BAAAM feat. Muzie
+다이나믹 듀오 - 출첵
+BE'O - Counting Stars feat. Beenzino
+Jessi - 눈누난나
+JENNIE - like JENNIE
+ROSÉ, Bruno Mars - APT.
+G-DRAGON - POWER
+G-DRAGON - 삐딱하게
+BIGBANG - BANG BANG BANG
+LEE YOUNG JI - Day & Night
