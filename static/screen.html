@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>AI DJ · SCREEN</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none;
+    font-family: "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; color: #fff; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+  #logo { position: fixed; left: 50%; top: 50%; height: 34vh; transform: translate(-50%, -50%);
+    filter: drop-shadow(0 0 2vh rgba(255,255,255,.35)); will-change: transform, opacity; }
+  .card { position: fixed; display: flex; align-items: center; gap: 1.6vh; }
+  #now { left: 3vh; bottom: 3vh; }
+  #now img { width: 11vh; height: 11vh; object-fit: cover; border-radius: 1vh; box-shadow: 0 0 3vh rgba(0,0,0,.8); }
+  #now .t { font-size: 3.6vh; font-weight: 900; letter-spacing: -.02em; text-shadow: 0 0 2vh #000; }
+  #now .a { font-size: 2.2vh; opacity: .8; margin-top: .4vh; text-shadow: 0 0 2vh #000; }
+  #now .by { font-size: 1.9vh; margin-top: .9vh; color: #ffd60a; font-weight: 700; text-shadow: 0 0 2vh #000; }
+  #now .tech { font-size: 1.5vh; opacity: .5; margin-top: .5vh; letter-spacing: .1em; }
+  #qr { right: 3vh; bottom: 3vh; flex-direction: column; gap: .8vh; background: rgba(0,0,0,.55);
+    padding: 1.4vh; border-radius: 1.4vh; backdrop-filter: blur(6px); }
+  #qr img { width: 15vh; height: 15vh; image-rendering: pixelated; background: #fff; padding: .6vh; border-radius: .6vh; }
+  #qr div { font-size: 1.8vh; font-weight: 800; letter-spacing: .05em; }
+  #next { position: fixed; right: 3vh; top: 3vh; text-align: right; font-size: 1.8vh; opacity: .85;
+    text-shadow: 0 0 1.5vh #000; }
+  #next b { display: block; font-size: 1.4vh; letter-spacing: .3em; opacity: .6; margin-bottom: .6vh; }
+  #next div { margin-top: .5vh; }
+  #next span { color: #ffd60a; }
+  #intro { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    pointer-events: none; opacity: 0; transition: opacity .5s; text-align: center; }
+  #intro.on { opacity: 1; }
+  #intro .t { font-size: 11vh; font-weight: 900; letter-spacing: -.03em; line-height: 1; text-transform: uppercase;
+    text-shadow: 0 0 4vh rgba(255,45,85,.8), 0 0 1vh #000; max-width: 90vw; }
+  #intro .a { font-size: 4vh; font-weight: 700; margin-top: 2vh; opacity: .9; }
+  #intro .by { font-size: 3vh; margin-top: 2.5vh; color: #ffd60a; font-weight: 800; }
+  #start { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 3vh;
+    background: #000; cursor: pointer; z-index: 9; letter-spacing: .2em; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<!-- 로고(선택): static/logo.png 넣으면 가운데에 뜸 -->
+<img id="logo" src="/static/logo.png" alt="" style="display:none" onload="this.style.display=''">
+<div id="intro"><div class="t"></div><div class="a"></div><div class="by"></div></div>
+<div class="card" id="now"></div>
+<div id="next"></div>
+<div class="card" id="qr"><img src="/qr.png" alt=""><div>📱 신청곡 넣기</div></div>
+<div id="start">CLICK → FULLSCREEN</div>
+
+<script>
+// ---------- 설정: ?offset=0.05 (프로젝터 지연 보정, 초) ----------
+const params = new URLSearchParams(location.search);
+
+// ---------- WebGL ----------
+const cv = document.getElementById("c");
+const gl = cv.getContext("webgl2", { antialias: false, powerPreference: "high-performance" });
+const VS = `#version 300 es
+in vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`;
+const FS = `#version 300 es
+precision highp float;
+out vec4 o;
+uniform vec2 uRes; uniform float uTime, uKick, uSnare, uHat, uBass, uVox, uMel, uEnergy,
+  uPhase, uLevel, uBuild, uFlash, uTravel, uBeatCount;
+
+float hash(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
+
+vec3 pal(float lv){
+  vec3 low  = vec3(0.10, 0.16, 0.75);
+  vec3 mid  = vec3(0.75, 0.10, 0.65);
+  vec3 high = vec3(1.00, 0.06, 0.16);
+  return lv < 1. ? mix(low, mid, lv) : mix(mid, high, lv - 1.);
+}
+
+float scene(vec2 uv){
+  float r = length(uv), a = atan(uv.y, uv.x);
+  // 베이스: 저역이 화면을 휘게
+  r *= 1. - 0.18*uBass*sin(a*3. + uTime*1.3) * smoothstep(0., .6, r);
+  float z = 0.42/(r + 0.03);
+  // 터널 링: 박자마다 한 칸씩 다가옴 (uTravel = 누적 박 수)
+  float zz = z*1.6 - uTravel*1.0;
+  float f = fract(zz);
+  float ring = smoothstep(0.0, 0.05, f) * smoothstep(0.24, 0.05, f);
+  float ringId = floor(zz);
+  float flick = 0.55 + 0.45*hash(vec2(ringId, 1.7));
+  float rings = ring * flick * (0.25 + 1.6*uKick);
+  // 스포크
+  float n = 12.;
+  float sp = abs(fract(a/6.2831*n + uTime*0.03) - .5);
+  float spokes = smoothstep(0.03, 0.0, sp) * (0.12 + 0.6*uMel) * smoothstep(0.05, 0.4, r);
+  // 보컬: 가로 빛의 띠
+  float band = exp(-pow((uv.y - 0.18*sin(uv.x*3. + uTime*2.))*9., 2.)) * uVox * 0.7;
+  float fog = smoothstep(0.0, 0.35, r);
+  return (rings + spokes) * fog + band;
+}
+
+void main(){
+  vec2 uv = (gl_FragCoord.xy - .5*uRes) / uRes.y;
+  // 빌드업: 드롭 직전 줌인 + 회전
+  float zoom = 1. - 0.35*uBuild*uBuild;
+  float rot = uBuild*0.6*sin(uTime*0.5);
+  uv = mat2(cos(rot), -sin(rot), sin(rot), cos(rot)) * uv * zoom;
+  // 킥: 펀치 줌
+  uv *= 1. - 0.06*uKick;
+  // 스네어: 가로 슬라이스 글리치
+  float slice = floor(gl_FragCoord.y / uRes.y * 24.);
+  float gl1 = step(1. - uSnare*0.55, hash(vec2(slice, floor(uTime*20.))));
+  uv.x += gl1 * (hash(vec2(slice, 3.1)) - .5) * 0.25 * uSnare;
+  // 색수차 (스네어·킥에 반응)
+  float ca = 0.004 + 0.02*uSnare + 0.01*uKick;
+  vec2 dir = normalize(uv + 1e-4) * ca;
+  vec3 c = vec3(scene(uv + dir), scene(uv), scene(uv - dir));
+  vec3 base = pal(uLevel);
+  vec3 col = c * base * 1.6 + pow(c, vec3(3.)) * vec3(1.) * 0.6;   // 밝은 곳은 흰색으로 타버리게
+  // 중심 글로우
+  float r = length(uv);
+  col += base * exp(-r*4.) * (0.15 + 0.6*uKick + 0.3*uEnergy);
+  // 하이햇: 반짝이
+  vec2 g = floor(gl_FragCoord.xy / 3.);
+  float sp = step(1. - uHat*uHat*0.006, hash(g + floor(uTime*30.)));
+  col += sp * vec3(1.) * 0.8;
+  // 빌드업 밝기·드롭 플래시
+  col += base * uBuild * 0.25 * (0.5 + 0.5*sin(uPhase*6.2831*(1. + 3.*uBuild)));
+  col = mix(col, vec3(1.), uFlash);
+  // 비네트·스캔라인·그레인
+  col *= 1. - 0.55*smoothstep(0.5, 1.25, length((gl_FragCoord.xy/uRes - .5)*vec2(uRes.x/uRes.y, 1.)));
+  col *= 0.92 + 0.08*sin(gl_FragCoord.y*3.14159);
+  col += (hash(gl_FragCoord.xy + uTime) - .5) * 0.035;
+  o = vec4(max(col, 0.), 1.);
+}`;
+function sh(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog); gl.useProgram(prog);
+const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+const loc = gl.getAttribLocation(prog, "p"); gl.enableVertexAttribArray(loc);
+gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+const U = {};
+for (const n of ["uRes","uTime","uKick","uSnare","uHat","uBass","uVox","uMel","uEnergy","uPhase","uLevel","uBuild","uFlash","uTravel","uBeatCount"])
+  U[n] = gl.getUniformLocation(prog, n);
+
+function resize() {
+  const s = Math.min(window.devicePixelRatio || 1, 1.5);
+  cv.width = innerWidth * s; cv.height = innerHeight * s; gl.viewport(0, 0, cv.width, cv.height);
+}
+addEventListener("resize", resize); resize();
+
+// ---------- 음악 데이터 수신 ----------
+let F = {};          // 최신 프레임
+let env = { kick:0, snare:0, hat:0, bass:0, vox:0, melody:0, energy:0 };
+let level = 0, build = 0, flash = 0, travel = 0, lastPhase = 0, beatCount = 0;
+let prevSection = "", nowId = null, introOn = 0;
+
+function connect() {
+  const ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onmessage = e => {
+    const f = JSON.parse(e.data);
+    F = f;
+    if (f.state) updateState(f.state);
+    if (f.now && f.now.id !== nowId) { nowId = f.now.id; onTrack(f); }
+  };
+  ws.onclose = () => setTimeout(connect, 1000);
+}
+connect();
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function onTrack(f) {
+  const n = f.now;
+  document.getElementById("now").innerHTML = `<img src="${esc(n.art)}"><div><div class="t">${esc(n.title)}</div>
+    <div class="a">${esc(n.artist)}</div><div class="by">신청 · ${esc(n.by.join(", "))}</div>
+    <div class="tech">${f.bpm ?? ""} BPM · ${esc(n.key)}</div></div>`;
+  const it = document.getElementById("intro");
+  it.querySelector(".t").textContent = n.title;
+  it.querySelector(".a").textContent = n.artist;
+  it.querySelector(".by").textContent = n.by[0] === "AI DJ" ? "AI DJ PICK" : "REQUESTED BY " + n.by.join(", ");
+  it.classList.add("on"); introOn = 1; clearTimeout(it._h); it._h = setTimeout(() => { it.classList.remove("on"); introOn = 0; }, 4500);
+}
+function updateState(s) {
+  const q = s.queue.slice(0, 3);
+  document.getElementById("next").innerHTML = q.length ? `<b>UP NEXT</b>` + q.map(r =>
+    `<div>${esc(r.artist)} — ${esc(r.title)} <span>· ${esc(r.names[0])}</span></div>`).join("") : "";
+}
+
+// ---------- 렌더 루프 ----------
+const logo = document.getElementById("logo");
+let logoVis = 1;
+const t0 = performance.now();
+function frame() {
+  const t = (performance.now() - t0) / 1000;
+  // 엔벨로프: 타격감 있는 건 빠른 어택·느린 릴리즈
+  for (const k of ["kick","snare","hat"]) env[k] = Math.max(F[k] || 0, env[k] * (k === "hat" ? 0.8 : 0.86));
+  for (const k of ["bass","vox","melody","energy"]) env[k] += ((F[k] || 0) - env[k]) * 0.2;
+  const sec = F.section || "low";
+  const targetLv = sec.startsWith("high") ? 2 : sec.startsWith("mid") ? 1 : 0;
+  level += (targetLv - level) * 0.04;
+  // 드롭 예고: 다음 high 구간까지 4마디 이내면 빌드업
+  const barLen = F.bpm ? 240 / F.bpm : 2.5;
+  const td = F.to_drop;
+  const tb = td != null && td > 0 && td < barLen * 4 ? 1 - td / (barLen * 4) : 0;
+  build += (tb - build) * 0.1;
+  if (prevSection && !prevSection.startsWith("high") && sec.startsWith("high")) flash = 1;  // 드롭!
+  prevSection = sec;
+  flash *= 0.9;
+  // 박 진행량 (링 이동)
+  const ph = F.beat_phase ?? 0;
+  let d = ph - lastPhase; if (d < -0.5) { d += 1; beatCount++; }
+  if (d > 0 && d < 0.5) travel += d;
+  lastPhase = ph;
+
+  gl.uniform2f(U.uRes, cv.width, cv.height);
+  gl.uniform1f(U.uTime, t);
+  gl.uniform1f(U.uKick, Math.min(env.kick, 1.2));
+  gl.uniform1f(U.uSnare, Math.min(env.snare, 1.2));
+  gl.uniform1f(U.uHat, Math.min(env.hat, 1.2));
+  gl.uniform1f(U.uBass, env.bass);
+  gl.uniform1f(U.uVox, env.vox);
+  gl.uniform1f(U.uMel, env.melody);
+  gl.uniform1f(U.uEnergy, env.energy);
+  gl.uniform1f(U.uPhase, ph);
+  gl.uniform1f(U.uLevel, level);
+  gl.uniform1f(U.uBuild, build);
+  gl.uniform1f(U.uFlash, flash);
+  gl.uniform1f(U.uTravel, travel);
+  gl.uniform1f(U.uBeatCount, beatCount);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  // 로고: 킥에 펀치, 스네어에 지터, 빌드업 때 커짐
+  const s = 1 + 0.12 * env.kick + 0.25 * build;
+  const jx = (Math.random() - .5) * 18 * env.snare, jy = (Math.random() - .5) * 8 * env.snare;
+  logo.style.transform = `translate(calc(-50% + ${jx}px), calc(-50% + ${jy}px)) scale(${s})`;
+  logoVis += ((introOn ? 0 : 1) - logoVis) * 0.08;
+  logo.style.opacity = (logoVis * (0.55 + 0.45 * Math.min(1, env.kick + flash))).toFixed(3);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+document.getElementById("start").onclick = e => {
+  e.target.remove();
+  document.documentElement.requestFullscreen?.().catch(() => {});
+};
+if (params.has("auto")) document.getElementById("start").remove();
+</script>
+</body>
+</html>

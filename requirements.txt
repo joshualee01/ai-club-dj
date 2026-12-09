@@ -1,0 +1,12 @@
+# torch/torchaudio는 setup 스크립트가 환경(NVIDIA/맥/CPU)에 맞춰 먼저 설치함
+yt-dlp
+librosa
+soundfile
+scipy
+numpy
+demucs==4.1.0
+beat_this @ git+https://github.com/CPJKU/beat_this.git
+fastapi
+uvicorn[standard]
+sounddevice
+qrcode[pil]

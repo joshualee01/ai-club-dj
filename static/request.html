@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#07070a">
+<title>신청곡 · AI DJ</title>
+<style>
+  :root {
+    --bg: #07070a; --panel: #111117; --line: #23232c; --text: #f2f2f5; --dim: #8b8b98;
+    --acc: #ff2d55; --acc2: #ffd60a; --ok: #30d158;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+    padding: env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 24px); }
+  header { padding: 22px 18px 10px; display: flex; align-items: center; gap: 12px; }
+  header img { width: 40px; height: 40px; object-fit: contain; }
+  header h1 { font-size: 15px; letter-spacing: .18em; margin: 0; font-weight: 800; }
+  header p { margin: 2px 0 0; font-size: 12px; color: var(--dim); }
+  section { padding: 0 16px; margin-top: 18px; }
+  .label { font-size: 11px; letter-spacing: .16em; color: var(--dim); margin: 0 2px 8px; font-weight: 700; }
+  .now { display: flex; gap: 14px; align-items: center; background: linear-gradient(135deg, #1a0710, #111117 60%);
+    border: 1px solid #3a1020; border-radius: 16px; padding: 12px; }
+  .now img { width: 64px; height: 64px; border-radius: 10px; object-fit: cover; background: #222; }
+  .now .t { font-weight: 800; font-size: 17px; line-height: 1.25; }
+  .now .a { color: var(--dim); font-size: 13px; margin-top: 2px; }
+  .now .by { color: var(--acc2); font-size: 12px; margin-top: 6px; }
+  .eq { display: inline-flex; gap: 2px; height: 12px; align-items: flex-end; margin-right: 6px; vertical-align: -1px; }
+  .eq i { width: 3px; background: var(--acc); animation: eq .9s infinite ease-in-out; }
+  .eq i:nth-child(2) { animation-delay: .2s } .eq i:nth-child(3) { animation-delay: .4s }
+  @keyframes eq { 0%,100% { height: 3px } 50% { height: 12px } }
+  form { display: flex; gap: 8px; }
+  input { flex: 1; min-width: 0; background: var(--panel); border: 1px solid var(--line); color: var(--text);
+    border-radius: 12px; padding: 14px; font-size: 16px; outline: none; }
+  input:focus { border-color: var(--acc); }
+  button { border: 0; border-radius: 12px; background: var(--acc); color: #fff; font-weight: 800;
+    padding: 0 18px; font-size: 15px; }
+  button:disabled { opacity: .5 }
+  .name { margin-top: 8px; }
+  .name input { width: 100%; padding: 10px 12px; font-size: 14px; }
+  .list { display: flex; flex-direction: column; gap: 8px; }
+  .item { display: flex; gap: 12px; align-items: center; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 14px; padding: 10px; }
+  .item img { width: 48px; height: 48px; border-radius: 8px; object-fit: cover; background: #222; flex: none; }
+  .item .meta { flex: 1; min-width: 0; }
+  .item .t { font-weight: 700; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item .a { color: var(--dim); font-size: 12px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item button { padding: 10px 14px; font-size: 13px; flex: none; }
+  .badge { font-size: 11px; font-weight: 700; padding: 4px 8px; border-radius: 99px; flex: none; }
+  .b-ready { background: #0f2a17; color: var(--ok); }
+  .b-work { background: #2a240a; color: var(--acc2); }
+  .b-fail { background: #2a0a10; color: var(--acc); }
+  .votes { color: var(--acc2); font-weight: 700; }
+  .empty, .hint { color: var(--dim); font-size: 13px; text-align: center; padding: 18px 0; }
+  .spin { width: 18px; height: 18px; border: 2px solid #444; border-top-color: var(--acc); border-radius: 50%;
+    animation: r .7s linear infinite; margin: 18px auto; }
+  @keyframes r { to { transform: rotate(360deg) } }
+  .toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 24px); transform: translate(-50%, 140%);
+    background: #fff; color: #000; font-weight: 700; padding: 12px 18px; border-radius: 99px; font-size: 14px;
+    transition: transform .3s, opacity .3s; max-width: 90vw; text-align: center; z-index: 9; opacity: 0; }
+  .toast.on { transform: translate(-50%, 0); opacity: 1; }
+</style>
+</head>
+<body>
+<header>
+  <div><h1>AI DJ</h1><p>듣고 싶은 곡을 신청하세요</p></div>
+</header>
+
+<section>
+  <div class="label">NOW PLAYING</div>
+  <div class="now" id="now"><div class="hint" style="padding:8px">곧 시작해요</div></div>
+</section>
+
+<section>
+  <div class="label">신청하기</div>
+  <form id="f">
+    <input id="q" placeholder="아티스트, 곡 제목" autocomplete="off" enterkeyhint="search">
+    <button id="go">검색</button>
+  </form>
+  <div class="name"><input id="nick" maxlength="12" placeholder="닉네임 (화면에 표시돼요, 선택)"></div>
+  <div id="results" class="list" style="margin-top:10px"></div>
+</section>
+
+<section>
+  <div class="label">대기열</div>
+  <div id="queue" class="list"></div>
+</section>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const nick = $("#nick");
+nick.value = localStorage.nick || "";
+nick.oninput = () => localStorage.nick = nick.value;
+
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("on");
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 2600);
+}
+function mmss(s) { s = Math.max(0, s|0); return s < 60 ? "곧" : `약 ${Math.round(s/60)}분 뒤`; }
+
+$("#f").onsubmit = async e => {
+  e.preventDefault();
+  const q = $("#q").value.trim(); if (!q) return;
+  $("#q").blur();
+  const box = $("#results");
+  box.innerHTML = '<div class="spin"></div>';
+  try {
+    const r = await fetch("/api/search?q=" + encodeURIComponent(q));
+    const items = await r.json();
+    if (!items.length) { box.innerHTML = '<div class="empty">검색 결과가 없어요</div>'; return; }
+    box.innerHTML = "";
+    for (const it of items) {
+      const el = document.createElement("div");
+      el.className = "item";
+      el.innerHTML = `<img src="${esc(it.art)}" loading="lazy"><div class="meta"><div class="t">${esc(it.title)}</div>
+        <div class="a">${esc(it.artist)} · ${it.duration ? Math.floor(it.duration/60)+":"+String(it.duration%60).padStart(2,"0") : ""}</div></div>
+        <button>신청</button>`;
+      el.querySelector("button").onclick = async ev => {
+        const b = ev.target; b.disabled = true;
+        const res = await fetch("/api/request", { method: "POST", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({ ...it, name: nick.value }) });
+        const d = await res.json();
+        if (!res.ok) { toast(d.detail || "신청 실패"); b.disabled = false; return; }
+        b.textContent = "완료";
+        toast(d.votes > 1 ? `이미 신청된 곡이라 우선순위가 올라갔어요 🔥 (${d.votes}명)` : "신청 완료! 대기열에 들어갔어요");
+        box.innerHTML = ""; $("#q").value = "";
+        refresh();
+      };
+      box.appendChild(el);
+    }
+  } catch { box.innerHTML = '<div class="empty">검색 중 오류가 났어요</div>'; }
+};
+
+const STATUS = { queued: ["준비 중", "b-work"], fetching: ["가져오는 중", "b-work"], analyzing: ["분석 중", "b-work"],
+  ready: ["대기", "b-ready"], failed: ["실패", "b-fail"] };
+
+async function refresh() {
+  try {
+    const s = await (await fetch("/api/state")).json();
+    const n = s.now;
+    $("#now").innerHTML = n ? `<img src="${esc(n.art)}"><div><div class="t"><span class="eq"><i></i><i></i><i></i></span>${esc(n.title)}</div>
+      <div class="a">${esc(n.artist)}</div><div class="by">신청 · ${esc(n.by.join(", "))}</div></div>`
+      : '<div class="hint" style="padding:8px">곧 시작해요</div>';
+    const q = $("#queue");
+    if (!s.queue.length) { q.innerHTML = '<div class="empty">대기 중인 곡이 없어요. 첫 신청의 주인공이 되세요</div>'; return; }
+    q.innerHTML = s.queue.map(r => {
+      const [lab, cls] = STATUS[r.status] || ["", ""];
+      return `<div class="item"><img src="${esc(r.art)}"><div class="meta"><div class="t">${esc(r.title)}</div>
+        <div class="a">${esc(r.artist)} · ${esc(r.names.join(", "))}${r.votes > 1 ? ` <span class="votes">🔥${r.votes}</span>` : ""}</div></div>
+        <span class="badge ${cls}">${r.status === "ready" ? mmss(r.eta) : lab}</span></div>`;
+    }).join("");
+  } catch {}
+}
+refresh(); setInterval(refresh, 3000);
+</script>
+</body>
+</html>
