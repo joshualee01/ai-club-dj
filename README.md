@@ -51,7 +51,8 @@ Optional: put your own logo at `static/logo.png` and it pulses in the center of 
 
 | | default | meaning |
 |---|---|---|
-| `MIN_PLAY_BARS` | 24 | bars played per song after the drums come in (+8 unless 4+ songs are waiting) |
+| `PLAY_SEC` | GPU (85, 40, 95) / CPU (100, 85, 115) | seconds per song (target, min, max). It exits at the end of the hook within min–max. Without a GPU, songs play longer so analysis (~85 s/song on CPU) keeps up |
+| `PLAY_SEC_SHORT` | (60, 30, 70) | used when 4+ songs are waiting |
 | `LOOKAHEAD` | 40 s | how far ahead audio is rendered |
 | `RECENT_NO_REPEAT` | 25 | autopilot won't repeat the last N songs |
 | `MAX_PENDING_PER_IP` (server.py) | 3 | pending requests per guest |

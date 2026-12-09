@@ -22,8 +22,11 @@ LOOKAHEAD = 40.0      # 이만큼 앞서 다음 곡 확정
 MIN_PLAY_BARS = 24    # 대기열 길 때 최소 재생 마디
 N_FETCH = 4           # 동시 다운로드 수
 N_ANALYZE = 2 if analyze.DEVICE == "cuda" else 1   # 동시 분석 수
-PLAY_SEC = 85         # 곡당 목표 재생 시간(초) — 느린 곡은 마디 수보다 이게 먼저 걸림
-PLAY_SEC_SHORT = 60   # 대기 4곡+일 때
+# 곡당 재생 시간(초): (목표, 최소, 최대). 훅 끝을 최소~최대 안에서 찾고, 없으면 목표에서 빠짐.
+# GPU 없으면 신곡 분석이 ~85초라, 곡을 그보다 길게 틀어야 신청곡 준비가 따라옴 → 1분 40초.
+HAS_GPU = analyze.DEVICE == "cuda"
+PLAY_SEC = (85, 40, 95) if HAS_GPU else (100, 85, 115)
+PLAY_SEC_SHORT = (60, 30, 70)   # 준비된 곡이 4개+ 밀려 있을 때
 RECENT_NO_REPEAT = 25  # 오토파일럿이 최근 N곡은 다시 안 틂
 
 
@@ -335,18 +338,23 @@ class Engine:
             waiting = sum(r.status in ("ready", "queued", "fetching", "analyzing") for r in self.requests)
         mi, nb = t.a["mix_in_bar"], len(t.a["downbeats"])
         hard_max = min(t.a["mix_out_bar"], nb - BLEND_BARS - 1)
-        short = waiting >= 4
-        bar_s = 240.0 / t.a["bpm"]
+        with self.lock:
+            ready_n = sum(r.status == "ready" for r in self.requests)
+        short = (waiting >= 4) if HAS_GPU else (ready_n >= 4)   # CPU면 준비 끝난 곡이 밀릴 때만 짧게
+        sec, sec_lo, sec_hi = PLAY_SEC_SHORT if short else PLAY_SEC
+        bar_s = float(np.median(np.diff(t.a["downbeats"])))   # 실제 마디 길이 (bpm은 반/배속일 수 있음)
         bars_for = lambda sec: max(8, int(round(sec / bar_s / 4)) * 4)   # 초 → 4마디 단위
-        target = min(MIN_PLAY_BARS + (0 if short else 8), bars_for(PLAY_SEC_SHORT if short else PLAY_SEC))
+        target = bars_for(sec)
+        if HAS_GPU:
+            target = min(MIN_PLAY_BARS + (0 if short else 8), target)
         fallback = min(hard_max, mi + max(target, 8))
         try:
             h = np.array(analyze.hook_profile(t.id))
         except Exception:
             traceback.print_exc()
             return fallback
-        lo = mi + bars_for(30 if short else 40)                              # 훅 끝(E) 허용 범위
-        hi = mi + min(36 if short else 48, bars_for(70 if short else 95) + 4)
+        lo = mi + bars_for(sec_lo)                                           # 훅 끝(E) 허용 범위
+        hi = mi + bars_for(sec_hi) + 4
         best, best_s = None, -1e9
         for E in range(lo, min(hi, hard_max + 4) + 1):
             if E + 4 > len(h):
