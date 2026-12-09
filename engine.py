@@ -20,6 +20,8 @@ from mixer import (CACHE, SR, Track, apply_stem_gains, blend_env, camelot_ok, ec
 
 LOOKAHEAD = 40.0      # 이만큼 앞서 다음 곡 확정
 MIN_PLAY_BARS = 24    # 대기열 길 때 최소 재생 마디
+PLAY_SEC = 85         # 곡당 목표 재생 시간(초) — 느린 곡은 마디 수보다 이게 먼저 걸림
+PLAY_SEC_SHORT = 60   # 대기 4곡+일 때
 RECENT_NO_REPEAT = 25  # 오토파일럿이 최근 N곡은 다시 안 틂
 
 
@@ -225,6 +227,8 @@ class Engine:
                     want = acquire._tokens(q.split(" - ", 1)[-1].split(" feat")[0])  # 곡 제목 단어 전부 들어간 결과만
                     hits = [h for h in acquire.search(q, 8) if h["duration"] <= 8 * 60
                             and want <= acquire._tokens(h["artist"] + " " + h["title"])]
+                    clean = [h for h in hits if not acquire.BAD.search(h["artist"] + " " + h["title"])]
+                    hits = clean or hits
                     if not hits:
                         print(f"[플리] 못 찾음: {q}")
                         continue
@@ -297,15 +301,39 @@ class Engine:
         return self.cur_out_bar + 8 + BLEND_BARS < len(t.a["downbeats"])
 
     def _choose_out_bar(self, t: Track) -> int:
-        """항상 짧게: 드럼 진입 후 32마디(대기 4곡+면 24마디), 믹스아웃이 더 이르면 그쪽."""
+        """훅(반복되는 보컬 구간)이 끝나는 마디에서 빠짐. A 보컬은 out_bar 후 4마디까지 들리므로
+        out_bar = 훅 끝 - 4. 범위 안에 훅 끝이 없으면 예전처럼 드럼 진입 후 32마디(대기 4곡+면 24)."""
         with self.lock:
             waiting = sum(r.status in ("ready", "queued", "fetching", "analyzing") for r in self.requests)
-        mo = t.a["mix_out_bar"]
-        if True:  # 항상 짧게 돌림 (원래: waiting >= 2 일 때만)
-            early = t.a["mix_in_bar"] + MIN_PLAY_BARS + (2 if waiting < 4 else 0) * 4
-            early -= (early - t.a["mix_in_bar"]) % 4
-            mo = min(mo, max(early, t.a["mix_in_bar"] + 16))
-        return min(mo, len(t.a["downbeats"]) - BLEND_BARS - 1)
+        mi, nb = t.a["mix_in_bar"], len(t.a["downbeats"])
+        hard_max = min(t.a["mix_out_bar"], nb - BLEND_BARS - 1)
+        short = waiting >= 4
+        bar_s = t.bar_len() if hasattr(t, "bar_len") else 240.0 / t.a["bpm"]
+        bars_for = lambda sec: max(8, int(round(sec / bar_s / 4)) * 4)   # 초 → 4마디 단위
+        target = min(MIN_PLAY_BARS + (0 if short else 8), bars_for(PLAY_SEC_SHORT if short else PLAY_SEC))
+        fallback = min(hard_max, mi + max(target, 8))
+        try:
+            h = np.array(analyze.hook_profile(t.id))
+        except Exception:
+            traceback.print_exc()
+            return fallback
+        lo = mi + bars_for(30 if short else 40)                              # 훅 끝(E) 허용 범위
+        hi = mi + min(36 if short else 48, bars_for(70 if short else 95) + 4)
+        best, best_s = None, -1e9
+        for E in range(lo, min(hi, hard_max + 4) + 1):
+            if E + 4 > len(h):
+                break
+            before, after = h[E - 4:E].mean(), h[E:E + 4].mean()
+            if before < 0.45 or before - after < 0.25:
+                continue
+            sc = before - after + (0.1 if (E - mi) % 4 == 0 else 0) - 0.12 * abs(E - 4 - mi - target) / 8
+            if sc > best_s:
+                best, best_s = E, sc
+        if best is None:
+            self.exit_reason = "마디수"
+            return fallback
+        self.exit_reason = f"훅 끝(마디 {best})"
+        return min(hard_max, max(best - 4, mi + 8))
 
     # ---- 메인 루프 ----
     def _loop(self):
@@ -411,7 +439,7 @@ class Engine:
                      0, 0, kind=kind)
         self._render_body_to(B.bar_t(self.cur_out_bar))
         print(f"[DJ] {kind}: {A.meta['title']} → {B.meta['title']}  {A.bpm:.1f}→{B.bpm:.1f} "
-              f"| 전환 {block_start / SR:.1f}s, B 본문 끝 {self.tape.end / SR:.1f}s (out_bar {self.cur_out_bar})", flush=True)
+              f"| 전환 {block_start / SR:.1f}s, B 본문 끝 {self.tape.end / SR:.1f}s (out_bar {self.cur_out_bar}, {getattr(self, 'exit_reason', '')})", flush=True)
 
     # ---- 타임라인 (지금 재생·빔영상) ----
     def _tl_add(self, t: Track, req, out0, fade_end, *_, kind="start"):

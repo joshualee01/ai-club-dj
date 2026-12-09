@@ -245,3 +245,48 @@ if __name__ == "__main__":
           f"mix out 마디 {r['mix_out_bar']} ({r['bars'][r['mix_out_bar']]['t']}s)")
     print("  구간:", " | ".join(f"{s['t']:.0f}s {s['label']}x{s['bars']}" for s in r["sections"]))
     print(f"  시간: 검색+다운 {t_fetch:.1f}s, 분석 {r['timing']}, 총 {time.time() - T:.1f}s")
+
+
+# ---- 훅(반복되는 보컬 구간) 찾기: 마디별 점수 → 엔진이 "훅 끝나는 마디"에서 빠짐 ----
+def hook_profile(tid: str) -> list[float]:
+    """마디별 훅 점수 0~1. 보컬 스템 크로마가 곡 안의 다른 곳과 많이 반복될수록 + 보컬·에너지 클수록 높음.
+    결과는 cache/<id>/hook.json 에 저장."""
+    d = Path(__file__).parent / "cache" / tid
+    out = d / "hook.json"
+    if out.exists():
+        return json.loads(out.read_text())
+    a = json.loads((d / "analysis.json").read_text())
+    db = np.array(a["downbeats"])
+    y, sr = librosa.load(str(d / "stems" / "vocals.wav"), sr=22050, mono=True)
+    hop = 512
+    chroma = librosa.feature.chroma_stft(y=y, sr=sr, hop_length=hop)            # (12, F)
+    rms = librosa.feature.rms(y=y, hop_length=hop)[0]
+    ft = librosa.frames_to_time(np.arange(chroma.shape[1]), sr=sr, hop_length=hop)
+    nb = len(db)
+    edges = np.append(db, db[-1] + np.median(np.diff(db)))
+    C = np.zeros((nb, 12)); V = np.zeros(nb)
+    for i in range(nb):
+        m = (ft >= edges[i]) & (ft < edges[i + 1])
+        if m.any():
+            w = rms[m] + 1e-6
+            C[i] = (chroma[:, m] * w).sum(1) / w.sum()
+            V[i] = rms[m].mean()
+    C = C / (np.linalg.norm(C, axis=1, keepdims=True) + 1e-9)
+    S = C @ C.T                                                                    # 마디 간 유사도
+    W = 4                                                                          # 4마디 단위로 비교
+    R = np.zeros(nb)
+    for i in range(nb - W):
+        best = []
+        for j in range(nb - W):
+            if abs(i - j) < 8:
+                continue
+            best.append(np.mean([S[i + k, j + k] for k in range(W)]))
+        if best:
+            R[i:i + W] = np.maximum(R[i:i + W], np.sort(best)[-2:].mean() if len(best) > 1 else best[0])
+    Vn = V / (V.max() + 1e-9)
+    E = np.array([b["e"] for b in a["bars"]][:nb] + [0] * max(0, nb - len(a["bars"])))
+    Rn = np.clip((R - np.percentile(R, 30)) / (np.ptp(R) + 1e-9), 0, 1)
+    h = Rn * np.clip(Vn * 1.5, 0, 1) * (0.5 + 0.5 * E)
+    h = (h / (h.max() + 1e-9)).round(3).tolist()
+    out.write_text(json.dumps(h))
+    return h
