@@ -17,6 +17,8 @@ ENV_HZ = 50  # 빔영상용 엔벨로프 해상도
 
 _beat = None
 _sep = None
+import threading
+_init_lock = threading.Lock()   # 여러 스레드가 동시에 모델 처음 로드하지 않게
 
 
 def _device() -> str:
@@ -33,7 +35,8 @@ DEVICE = _device()
 
 def _beat_model():
     global _beat
-    if _beat is None:
+    with _init_lock:
+      if _beat is None:
         from beat_this.inference import File2Beats
         _beat = File2Beats(checkpoint_path="final0", device="cuda" if DEVICE == "cuda" else "cpu", dbn=False)
     return _beat
@@ -41,7 +44,8 @@ def _beat_model():
 
 def _separator():
     global _sep
-    if _sep is None:
+    with _init_lock:
+      if _sep is None:
         import demucs.api
         _sep = demucs.api.Separator(model="htdemucs", device=DEVICE, segment=7)
     return _sep

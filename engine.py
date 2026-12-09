@@ -20,6 +20,8 @@ from mixer import (CACHE, SR, Track, apply_stem_gains, blend_env, camelot_ok, ec
 
 LOOKAHEAD = 40.0      # 이만큼 앞서 다음 곡 확정
 MIN_PLAY_BARS = 24    # 대기열 길 때 최소 재생 마디
+N_FETCH = 4           # 동시 다운로드 수
+N_ANALYZE = 2 if analyze.DEVICE == "cuda" else 1   # 동시 분석 수
 PLAY_SEC = 85         # 곡당 목표 재생 시간(초) — 느린 곡은 마디 수보다 이게 먼저 걸림
 PLAY_SEC_SHORT = 60   # 대기 4곡+일 때
 RECENT_NO_REPEAT = 25  # 오토파일럿이 최근 N곡은 다시 안 틂
@@ -144,7 +146,12 @@ class Engine:
     def __init__(self, out_factory, playlist: str | None = None):
         self.playlist_path = Path(playlist) if playlist else None
         self.playlist_ids: list[str] = []   # 플리 곡 id (준비 안 된 것 포함)
-        self.gpu_lock = threading.Lock()     # 신청곡 분석과 플리 미리받기가 GPU 동시 사용 X
+        if self.playlist_path:  # 이미 찾아둔 플리 곡은 바로 오토파일럿 후보로 (루프 스레드 시작 전에)
+            rp = self.playlist_path.with_suffix(".resolved.json")
+            if rp.exists():
+                self.playlist_ids = [m["id"] for m in json.loads(rp.read_text()).values()]
+        self.gpu_sem = threading.Semaphore(N_ANALYZE)  # 동시에 분석하는 곡 수 (신청곡·플리 공용)
+        self.ana_q: deque = deque()                     # 다운 끝나고 분석 기다리는 신청곡
         self.tape = Tape()
         self.out = out_factory(self.tape)
         self.lock = threading.RLock()
@@ -159,7 +166,10 @@ class Engine:
         self.cur_out_bar = 0
         self.eff_bpm = None
         self._vis_cache: dict = {}
-        threading.Thread(target=self._worker, daemon=True).start()
+        for _ in range(N_FETCH):
+            threading.Thread(target=self._fetcher, daemon=True).start()
+        for _ in range(N_ANALYZE):
+            threading.Thread(target=self._analyzer, daemon=True).start()
         threading.Thread(target=self._loop, daemon=True).start()
         if self.playlist_path:
             threading.Thread(target=self._prefetch, daemon=True).start()
@@ -185,18 +195,35 @@ class Engine:
         with self.lock:
             return sum(ip in r.ips for r in self.requests if r.status not in ("played", "failed", "playing"))
 
-    def _worker(self):
+    # 다운로드는 여러 곡 동시에(네트워크), 분석은 N_ANALYZE곡씩(GPU) — 파이프라인으로 겹쳐 돌림
+    def _fetcher(self):
         while True:
-            if not self.work_q:
+            with self.lock:
+                r = self.work_q.popleft() if self.work_q else None
+            if r is None:
                 time.sleep(0.2)
                 continue
-            r = self.work_q.popleft()
             try:
-                with self.gpu_lock:
-                    r.status = "fetching"
-                    wav = acquire.fetch(r.meta)
+                r.status = "fetching"
+                acquire.fetch(r.meta)
+                with self.lock:
+                    self.ana_q.append(r)
+            except Exception as e:
+                r.status, r.error = "failed", str(e)[:200]
+                traceback.print_exc()
+
+    def _analyzer(self):
+        while True:
+            with self.lock:
+                r = self.ana_q.popleft() if self.ana_q else None
+            if r is None:
+                time.sleep(0.2)
+                continue
+            try:
+                with self.gpu_sem:
                     r.status = "analyzing"
-                    analyze.analyze(wav)
+                    analyze.analyze(acquire.track_dir(r.id) / "audio.wav")
+                    analyze.hook_profile(r.id)
                     r.status = "ready"
             except Exception as e:
                 r.status, r.error = "failed", str(e)[:200]
@@ -205,16 +232,13 @@ class Engine:
     # ---- 플리 미리받기 (신청곡이 항상 우선) ----
     def _requests_busy(self) -> bool:
         with self.lock:
-            return bool(self.work_q) or any(r.status in ("fetching", "analyzing") for r in self.requests)
+            return bool(self.work_q) or bool(self.ana_q) or any(r.status in ("fetching", "analyzing") for r in self.requests)
 
     def _prefetch(self):
         lines = [l.strip() for l in self.playlist_path.read_text(encoding="utf-8").splitlines()]
         queries = [l for l in lines if l and not l.startswith("#")]
         resolved_p = self.playlist_path.with_suffix(".resolved.json")
         resolved = json.loads(resolved_p.read_text()) if resolved_p.exists() else {}
-        for q in queries:
-            if q in resolved:
-                self.playlist_ids.append(resolved[q]["id"])
         todo = [q for q in queries if q not in resolved or not is_ready(resolved[q]["id"])]
         prune_stretch_cache()
         print(f"[플리] {self.playlist_path.name}: {len(queries)}곡 중 {len(queries) - len(todo)}곡 준비됨, {len(todo)}곡 받는 중")
@@ -236,8 +260,12 @@ class Engine:
                     resolved[q] = meta
                     resolved_p.write_text(json.dumps(resolved, ensure_ascii=False, indent=1))
                     self.playlist_ids.append(meta["id"])
-                with self.gpu_lock:
-                    analyze.analyze(acquire.fetch(meta))
+                wav = acquire.fetch(meta)
+                while self._requests_busy():
+                    time.sleep(1)
+                with self.gpu_sem:
+                    analyze.analyze(wav)
+                    analyze.hook_profile(meta["id"])
                 print(f"[플리] 준비: {meta['artist']} - {meta['title']}")
                 prune_stretch_cache()
             except Exception:
@@ -308,7 +336,7 @@ class Engine:
         mi, nb = t.a["mix_in_bar"], len(t.a["downbeats"])
         hard_max = min(t.a["mix_out_bar"], nb - BLEND_BARS - 1)
         short = waiting >= 4
-        bar_s = t.bar_len() if hasattr(t, "bar_len") else 240.0 / t.a["bpm"]
+        bar_s = 240.0 / t.a["bpm"]
         bars_for = lambda sec: max(8, int(round(sec / bar_s / 4)) * 4)   # 초 → 4마디 단위
         target = min(MIN_PLAY_BARS + (0 if short else 8), bars_for(PLAY_SEC_SHORT if short else PLAY_SEC))
         fallback = min(hard_max, mi + max(target, 8))
